@@ -86,9 +86,13 @@ Aucune requête vers un service tiers, aucune télémétrie, aucune collecte de 
 
 - [ ] Publication sur le Chrome Web Store (release `.zip`)
 - [ ] Captures d'écran et GIF de démonstration
-- [ ] Choix de la licence
+- [x] Licence MIT
 - [ ] Raccourci clavier pour relancer le dernier projet / activité
 
 ## Sécurité
 
 Ne committez jamais `.env` (déjà dans `.gitignore`) ni de token. En cas d'exposition accidentelle : révoquez immédiatement le token dans Kimai.
+
+## Licence
+
+[MIT](LICENSE).
