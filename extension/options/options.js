@@ -12,7 +12,6 @@ function setStatus(message, type) {
 async function load() {
   const settings = await getSettings();
   form.baseUrl.value = settings.baseUrl || "";
-  form.userName.value = settings.userName || "";
   form.apiKey.value = settings.apiKey || "";
 }
 
@@ -20,7 +19,6 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   await saveSettings({
     baseUrl: form.baseUrl.value.trim(),
-    userName: form.userName.value.trim(),
     apiKey: form.apiKey.value.trim(),
   });
   setStatus("Configuration enregistrée.", "ok");
@@ -30,7 +28,6 @@ testBtn.addEventListener("click", async () => {
   setStatus("Test en cours…", "");
   await saveSettings({
     baseUrl: form.baseUrl.value.trim(),
-    userName: form.userName.value.trim(),
     apiKey: form.apiKey.value.trim(),
   });
 

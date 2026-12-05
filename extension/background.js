@@ -3,6 +3,7 @@ import {
   getActiveTimesheets,
   getProjects,
   getRememberedSelection,
+  getTags,
   startTimesheet,
   stopAllActive,
   stopTimesheet,
@@ -33,6 +34,7 @@ const handlers = {
   GET_SETTINGS: wrap(async () => getSettings()),
   GET_PROJECTS: wrap(async () => getProjects()),
   GET_ACTIVITIES: wrap(async (msg) => getActivities(msg.projectId)),
+  GET_TAGS: wrap(async () => getTags()),
   GET_ACTIVE: wrap(async () => getActiveTimesheets()),
   GET_REMEMBERED: wrap(async () => getRememberedSelection()),
   START_TIMER: wrap(async (msg) =>
@@ -40,13 +42,17 @@ const handlers = {
       projectId: msg.projectId,
       activityId: msg.activityId,
       description: msg.description,
+      tags: msg.tags,
       stopExisting: Boolean(msg.stopExisting),
     })
   ),
   STOP_TIMER: wrap(async (msg) => {
     if (msg.id) {
-      if (msg.description !== undefined) {
-        await updateTimesheet(msg.id, { description: msg.description });
+      const patch = {};
+      if (msg.description !== undefined) patch.description = msg.description;
+      if (msg.tags !== undefined) patch.tags = msg.tags;
+      if (Object.keys(patch).length) {
+        await updateTimesheet(msg.id, patch);
       }
       return stopTimesheet(msg.id);
     }
@@ -55,7 +61,10 @@ const handlers = {
     });
   }),
   UPDATE_TIMESHEET: wrap(async (msg) =>
-    updateTimesheet(msg.id, { description: msg.description })
+    updateTimesheet(msg.id, {
+      description: msg.description,
+      tags: msg.tags,
+    })
   ),
 };
 

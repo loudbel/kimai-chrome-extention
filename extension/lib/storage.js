@@ -1,6 +1,5 @@
 const STORAGE_KEYS = {
   baseUrl: "baseUrl",
-  userName: "userName",
   apiKey: "apiKey",
   lastProjectId: "lastProjectId",
   lastActivityId: "lastActivityId",
@@ -8,7 +7,6 @@ const STORAGE_KEYS = {
 
 const DEFAULTS = {
   baseUrl: "",
-  userName: "",
   apiKey: "",
   lastProjectId: null,
   lastActivityId: null,
@@ -17,7 +15,6 @@ const DEFAULTS = {
 /**
  * @returns {Promise<{
  *   baseUrl: string,
- *   userName: string,
  *   apiKey: string,
  *   lastProjectId: number|null,
  *   lastActivityId: number|null
@@ -27,7 +24,6 @@ export async function getSettings() {
   const data = await chrome.storage.local.get(Object.values(STORAGE_KEYS));
   return {
     baseUrl: (data.baseUrl || DEFAULTS.baseUrl).replace(/\/+$/, ""),
-    userName: data.userName || DEFAULTS.userName,
     apiKey: data.apiKey || DEFAULTS.apiKey,
     lastProjectId:
       data.lastProjectId != null ? Number(data.lastProjectId) : null,
@@ -39,7 +35,6 @@ export async function getSettings() {
 /**
  * @param {{
  *   baseUrl?: string,
- *   userName?: string,
  *   apiKey?: string,
  *   lastProjectId?: number|null,
  *   lastActivityId?: number|null
@@ -49,9 +44,6 @@ export async function saveSettings(partial) {
   const payload = {};
   if (partial.baseUrl !== undefined) {
     payload.baseUrl = String(partial.baseUrl).replace(/\/+$/, "");
-  }
-  if (partial.userName !== undefined) {
-    payload.userName = String(partial.userName).trim();
   }
   if (partial.apiKey !== undefined) {
     payload.apiKey = String(partial.apiKey).trim();

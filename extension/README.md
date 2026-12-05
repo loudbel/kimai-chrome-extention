@@ -13,7 +13,6 @@ Créez un fichier `.env` local (non versionné) à partir de `.env.example` :
 ```env
 API_KEY=your_api_token
 BASE_URL=https://your-kimai.example/api
-USER_NAME=optional.login
 ```
 
 Le token API se génère dans Kimai : profil utilisateur → API.
@@ -26,7 +25,6 @@ Le token API se génère dans Kimai : profil utilisateur → API.
 4. Ouvrir **Options** de l’extension et coller :
    - `BASE_URL` → URL de votre API Kimai (HTTPS recommandé), ex. `https://your-kimai.example/api`
    - `API_KEY` → token API Kimai
-   - `USER_NAME` → optionnel (fallback legacy)
 5. Cliquer **Tester la connexion**
 
 ## Utilisation
@@ -41,8 +39,6 @@ Le token API se génère dans Kimai : profil utilisateur → API.
 ```http
 Authorization: Bearer <API_KEY>
 ```
-
-Si `USER_NAME` est renseigné, les headers legacy `X-AUTH-USER` / `X-AUTH-TOKEN` sont aussi envoyés.
 
 ## Sécurité
 

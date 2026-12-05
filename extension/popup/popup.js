@@ -1,5 +1,6 @@
 const projectSelect = document.getElementById("project");
 const activitySelect = document.getElementById("activity");
+const tagsEl = document.getElementById("tags");
 const descriptionEl = document.getElementById("description");
 const contextLabel = document.getElementById("context-label");
 const startBtn = document.getElementById("start-btn");
@@ -11,8 +12,10 @@ const optionsLink = document.getElementById("options-link");
 
 /** @type {any | null} */
 let activeTimesheet = null;
-/** @type {{ title: string, url: string } | null} */
+/** @type {{ title: string, url: string, labels?: string[] } | null} */
 let tabCard = null;
+/** @type {string[]} */
+let kimaiTags = [];
 
 function setMessage(text, type = "") {
   messageEl.textContent = text || "";
@@ -41,6 +44,49 @@ function buildDescription(title, url) {
   return `${title}\n${url}`;
 }
 
+function matchTagsFromLabels(allTags, trelloLabels) {
+  const byLower = new Map(
+    allTags.map((tag) => [String(tag).toLowerCase(), tag])
+  );
+  const matched = [];
+  for (const label of trelloLabels || []) {
+    const hit = byLower.get(String(label).toLowerCase());
+    if (hit && !matched.includes(hit)) matched.push(hit);
+  }
+  return matched;
+}
+
+function renderTagChecks(allTags, selectedTags) {
+  tagsEl.innerHTML = "";
+  if (!allTags.length) {
+    tagsEl.innerHTML = '<p class="tags-empty">Aucun tag Kimai.</p>';
+    return;
+  }
+  const selected = new Set(
+    (selectedTags || []).map((t) => String(t).toLowerCase())
+  );
+  for (const tag of allTags) {
+    const id = `tag-${tag.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const label = document.createElement("label");
+    label.className = "tag-chip";
+    label.htmlFor = id;
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.id = id;
+    input.value = tag;
+    input.checked = selected.has(String(tag).toLowerCase());
+    label.appendChild(input);
+    label.appendChild(document.createTextNode(tag));
+    tagsEl.appendChild(label);
+  }
+}
+
+function getSelectedTags() {
+  return Array.from(
+    tagsEl.querySelectorAll('input[type="checkbox"]:checked')
+  ).map((el) => el.value);
+}
+
 async function send(type, payload = {}) {
   return chrome.runtime.sendMessage({ type, ...payload });
 }
@@ -51,13 +97,33 @@ async function detectTrelloTab() {
       active: true,
       currentWindow: true,
     });
-    if (!tab?.url) return null;
+    if (!tab?.id || !tab.url) return null;
     const url = normalizeCardUrl(tab.url);
-    if (!url) return null;
-    const title = (tab.title || "")
+    if (!url.includes("trello.com") && !tab.url.includes("trello.com")) {
+      return null;
+    }
+
+    let labels = [];
+    let title = (tab.title || "")
       .replace(/\s*\|\s*Trello.*$/i, "")
       .trim();
-    return { title: title || "Trello card", url };
+    let cardUrl = url;
+
+    try {
+      const page = await chrome.tabs.sendMessage(tab.id, {
+        type: "GET_PAGE_CARD_CONTEXT",
+      });
+      if (page?.ok && page.data) {
+        labels = page.data.labels || [];
+        if (page.data.title) title = page.data.title;
+        if (page.data.url) cardUrl = page.data.url;
+      }
+    } catch {
+      // Content script may be absent on non-board pages
+    }
+
+    if (!cardUrl) return null;
+    return { title: title || "Trello card", url: cardUrl, labels };
   } catch {
     return null;
   }
@@ -119,10 +185,11 @@ async function refresh() {
 
   tabCard = await detectTrelloTab();
 
-  const [projectsRes, activeRes, rememberedRes] = await Promise.all([
+  const [projectsRes, activeRes, rememberedRes, tagsRes] = await Promise.all([
     send("GET_PROJECTS"),
     send("GET_ACTIVE"),
     send("GET_REMEMBERED"),
+    send("GET_TAGS"),
   ]);
 
   if (!projectsRes?.ok) throw new Error(projectsRes?.error || "Échec projets");
@@ -134,6 +201,7 @@ async function refresh() {
   const projects = projectsRes.data || [];
   const active = activeRes.data || [];
   const remembered = rememberedRes.data || {};
+  kimaiTags = tagsRes?.ok ? tagsRes.data || [] : [];
   activeTimesheet = active[0] || null;
 
   projectSelect.innerHTML = `<option value="">Choisir un projet</option>`;
@@ -158,9 +226,13 @@ async function refresh() {
     }
 
     descriptionEl.value = activeTimesheet.description || "";
+    renderTagChecks(
+      kimaiTags,
+      Array.isArray(activeTimesheet.tags) ? activeTimesheet.tags : []
+    );
     setRunningMode(true);
     contextLabel.textContent = `Timer en cours (#${activeTimesheet.id})`;
-    setMessage("Éditez la description puis enregistrez ou arrêtez.", "ok");
+    setMessage("Éditez description/tags puis enregistrez ou arrêtez.", "ok");
     return;
   }
 
@@ -178,15 +250,20 @@ async function refresh() {
   if (tabCard) {
     descriptionEl.value = buildDescription(tabCard.title, tabCard.url);
     contextLabel.textContent = `Carte Trello : ${tabCard.title}`;
+    renderTagChecks(
+      kimaiTags,
+      matchTagsFromLabels(kimaiTags, tabCard.labels || [])
+    );
   } else {
     if (!descriptionEl.value.trim()) {
       descriptionEl.value = "";
     }
     contextLabel.textContent =
       "Aucun timer actif — saisissez une description puis démarrez.";
+    renderTagChecks(kimaiTags, []);
   }
   setRunningMode(false);
-  setMessage("Modifiez la description si besoin, puis démarrez.", "");
+  setMessage("Tags optionnels — précochés si une étiquette Trello correspond.", "");
 }
 
 projectSelect.addEventListener("change", async () => {
@@ -208,6 +285,7 @@ startBtn.addEventListener("click", async () => {
   const projectId = Number(projectSelect.value);
   const activityId = Number(activitySelect.value);
   const description = descriptionEl.value.trim();
+  const tags = getSelectedTags();
 
   if (!projectId || !activityId) {
     setMessage("Projet et activité sont obligatoires.", "err");
@@ -227,6 +305,7 @@ startBtn.addEventListener("click", async () => {
       projectId,
       activityId,
       description,
+      tags,
       stopExisting: false,
     });
     if (!res?.ok) throw new Error(res?.error || "Échec du démarrage");
@@ -243,6 +322,7 @@ startBtn.addEventListener("click", async () => {
         projectId,
         activityId,
         description,
+        tags,
         stopExisting: true,
       });
       if (!res?.ok) throw new Error(res?.error || "Échec du démarrage");
@@ -268,6 +348,7 @@ saveBtn.addEventListener("click", async () => {
     setMessage("La description ne peut pas être vide.", "err");
     return;
   }
+  const tags = getSelectedTags();
 
   saveBtn.disabled = true;
   stopBtn.disabled = true;
@@ -276,10 +357,12 @@ saveBtn.addEventListener("click", async () => {
     const res = await send("UPDATE_TIMESHEET", {
       id: activeTimesheet.id,
       description,
+      tags,
     });
     if (!res?.ok) throw new Error(res?.error || "Échec enregistrement");
     activeTimesheet.description = description;
-    setMessage("Description enregistrée.", "ok");
+    activeTimesheet.tags = tags;
+    setMessage("Description et tags enregistrés.", "ok");
   } catch (error) {
     setMessage(error.message || String(error), "err");
   } finally {
@@ -295,9 +378,11 @@ stopBtn.addEventListener("click", async () => {
   setMessage("Arrêt…", "");
   try {
     const description = descriptionEl.value.trim();
+    const tags = getSelectedTags();
     const res = await send("STOP_TIMER", {
       id: activeTimesheet?.id,
       description: activeTimesheet ? description || undefined : undefined,
+      tags: activeTimesheet ? tags : undefined,
     });
     if (!res?.ok) throw new Error(res?.error || "Échec de l’arrêt");
     setMessage("Timer arrêté.", "ok");

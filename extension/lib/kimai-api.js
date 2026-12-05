@@ -27,12 +27,6 @@ async function kimaiFetch(path, options = {}) {
     Authorization: `Bearer ${settings.apiKey}`,
   };
 
-  // Legacy fallback headers (ignored by Bearer-only installs)
-  if (settings.userName) {
-    headers["X-AUTH-USER"] = settings.userName;
-    headers["X-AUTH-TOKEN"] = settings.apiKey;
-  }
-
   /** @type {RequestInit} */
   const init = {
     method: options.method || "GET",
@@ -89,6 +83,14 @@ export async function getActivities(projectId) {
   return Array.isArray(activities) ? activities : [];
 }
 
+export async function getTags() {
+  const tags = await kimaiFetch("tags");
+  if (!Array.isArray(tags)) return [];
+  return tags
+    .map((tag) => (typeof tag === "string" ? tag : tag?.name))
+    .filter(Boolean);
+}
+
 export async function getActiveTimesheets() {
   const active = await kimaiFetch("timesheets/active");
   return Array.isArray(active) ? active : [];
@@ -99,13 +101,35 @@ export async function stopTimesheet(id) {
 }
 
 /**
+ * Kimai edit form expects a comma-separated string, not a JSON array.
+ * @param {string[] | string | undefined | null} tags
+ * @returns {string}
+ */
+function formatTagsForApi(tags) {
+  if (Array.isArray(tags)) {
+    return tags
+      .map((t) => String(t).trim())
+      .filter(Boolean)
+      .join(",");
+  }
+  if (typeof tags === "string") {
+    return tags.trim();
+  }
+  return "";
+}
+
+/**
  * @param {number} id
- * @param {{ description?: string }} fields
+ * @param {{ description?: string, tags?: string[] }} fields
  */
 export async function updateTimesheet(id, fields) {
   const body = {};
   if (fields.description !== undefined) {
     body.description = String(fields.description);
+  }
+  if (fields.tags !== undefined) {
+    // Empty string clears tags on Kimai
+    body.tags = formatTagsForApi(fields.tags);
   }
   return kimaiFetch(`timesheets/${id}`, {
     method: "PATCH",
@@ -137,6 +161,7 @@ export async function stopAllActive(payload = {}) {
  *   projectId: number,
  *   activityId: number,
  *   description: string,
+ *   tags?: string[],
  *   stopExisting?: boolean
  * }} payload
  */
@@ -150,6 +175,8 @@ export async function startTimesheet(payload) {
     throw new Error("Description is required.");
   }
 
+  const tagsCsv = formatTagsForApi(payload.tags);
+
   const active = await getActiveTimesheets();
   if (active.length > 0 && !payload.stopExisting) {
     return {
@@ -162,13 +189,18 @@ export async function startTimesheet(payload) {
     await stopAllActive();
   }
 
+  const body = {
+    project: projectId,
+    activity: activityId,
+    description: payload.description.trim(),
+  };
+  if (tagsCsv) {
+    body.tags = tagsCsv;
+  }
+
   const created = await kimaiFetch("timesheets", {
     method: "POST",
-    body: {
-      project: projectId,
-      activity: activityId,
-      description: payload.description.trim(),
-    },
+    body,
   });
 
   await saveSettings({

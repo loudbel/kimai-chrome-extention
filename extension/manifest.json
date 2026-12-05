@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Kimai ↔ Trello",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Start and stop Kimai timers from Trello cards (title + card URL).",
   "permissions": ["storage", "activeTab"],
   "host_permissions": [

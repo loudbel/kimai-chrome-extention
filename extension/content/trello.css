@@ -117,6 +117,55 @@
   line-height: 1.35;
 }
 
+.kimai-field-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.kimai-field-label em {
+  font-weight: 400;
+  color: #5b6b7c;
+}
+
+.kimai-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow: auto;
+  padding: 2px 0;
+}
+
+.kimai-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid #d5dde5;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  background: #f7fafc;
+  user-select: none;
+}
+
+.kimai-tag-chip:has(input:checked) {
+  background: #e6f4ef;
+  border-color: #1f7a5c;
+  color: #18634a;
+}
+
+.kimai-tag-chip input {
+  margin: 0;
+}
+
+.kimai-tags-empty {
+  margin: 0;
+  font-size: 12px;
+  color: #5b6b7c;
+}
+
 .kimai-trello-actions {
   display: flex;
   flex-wrap: wrap;

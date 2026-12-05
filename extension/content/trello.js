@@ -80,26 +80,23 @@
   }
 
   function findCardRoots() {
-    const roots = new Set();
-    document
-      .querySelectorAll(
-        '[data-testid="trello-card"], a.list-card[href*="/c/"], [data-testid="list-card"]'
-      )
-      .forEach((el) => roots.add(el));
+    /** @type {Map<string, Element>} */
+    const byUrl = new Map();
 
-    // Fallback: any card name link's closest card container
     document
-      .querySelectorAll('a[href*="/c/"][data-testid="card-name"]')
-      .forEach((anchor) => {
-        const root =
-          anchor.closest('[data-testid="trello-card"]') ||
-          anchor.closest("a.list-card") ||
-          anchor.closest('[data-testid="list-card"]') ||
-          anchor.parentElement;
-        if (root) roots.add(root);
+      .querySelectorAll('[data-testid="trello-card"]')
+      .forEach((el) => {
+        const info = resolveCardInfoFromRoot(el);
+        if (info.url && !byUrl.has(info.url)) byUrl.set(info.url, el);
       });
 
-    return Array.from(roots);
+    // Legacy list-card markup
+    document.querySelectorAll("a.list-card[href*='/c/']").forEach((el) => {
+      const info = resolveCardInfoFromRoot(el);
+      if (info.url && !byUrl.has(info.url)) byUrl.set(info.url, el);
+    });
+
+    return Array.from(byUrl.values());
   }
 
   /**
@@ -122,42 +119,50 @@
   }
 
   /**
-   * Prefer inserting just before assigned member avatars.
+   * Read Trello label names from a card front or open modal.
+   * @param {Element | null} [scope]
+   * @returns {string[]}
+   */
+  function getTrelloLabelNames(scope) {
+    const root = scope || document;
+    const names = new Set();
+    const nodes = root.querySelectorAll(
+      '[data-testid="compact-card-label"], [data-testid="card-label"], .card-label, [data-testid="card-back-labels"] span[title], [data-testid="card-back-labels"] [data-testid="card-label"]'
+    );
+    nodes.forEach((el) => {
+      const raw =
+        el.getAttribute("aria-label") ||
+        el.getAttribute("title") ||
+        el.textContent ||
+        "";
+      const cleaned = raw
+        .replace(/^Color:\s*/i, "")
+        .replace(/\s+label$/i, "")
+        .trim();
+      if (cleaned) names.add(cleaned);
+    });
+    return Array.from(names);
+  }
+
+  /**
+   * Only mount just before assigned member avatars (no fallback before the card).
    * @param {Element} cardRoot
-   * @returns {{ host: Element, before: Element | null } | null}
+   * @returns {{ host: Element, before: Element } | null}
    */
   function findAvatarMount(cardRoot) {
     const firstMember =
       cardRoot.querySelector('[data-testid="card-front-member"]') ||
-      cardRoot.querySelector(".member") ||
-      cardRoot.querySelector('[data-testid="card-front-members"] > *');
+      cardRoot.querySelector(".member");
 
-    if (firstMember) {
-      const host =
-        firstMember.closest('[data-testid="card-front-members"]') ||
-        firstMember.parentElement;
-      if (host) {
-        return { host, before: firstMember };
-      }
-    }
+    if (!firstMember) return null;
 
-    const membersHost =
-      cardRoot.querySelector('[data-testid="card-front-members"]') ||
-      cardRoot.querySelector(".list-card-members");
-    if (membersHost) {
-      return { host: membersHost, before: membersHost.firstElementChild };
-    }
+    const host =
+      firstMember.closest('[data-testid="card-front-members"]') ||
+      firstMember.closest(".list-card-members") ||
+      firstMember.parentElement;
 
-    // No assignee yet: place in badges / footer row if present
-    const badges =
-      cardRoot.querySelector('[data-testid="card-front-badges"]') ||
-      cardRoot.querySelector(".badges") ||
-      cardRoot.querySelector(".list-card-details");
-    if (badges) {
-      return { host: badges, before: null };
-    }
-
-    return { host: cardRoot, before: null };
+    if (!host) return null;
+    return { host, before: firstMember };
   }
 
   function scheduleInject() {
@@ -165,6 +170,16 @@
     injectScheduled = true;
     requestAnimationFrame(() => {
       injectScheduled = false;
+      // Remove leftover slots wrongly placed outside avatar rows
+      document.querySelectorAll(`[${SLOT_ATTR}]`).forEach((slot) => {
+        const inMembers =
+          slot.closest('[data-testid="card-front-members"]') ||
+          slot.closest(".list-card-members") ||
+          slot.parentElement?.querySelector(
+            '[data-testid="card-front-member"], .member'
+          );
+        if (!inMembers) slot.remove();
+      });
       injectCardButtons();
       paintRunningState();
     });
@@ -175,12 +190,18 @@
    */
   function ensureCardButton(cardRoot) {
     if (!(cardRoot instanceof HTMLElement)) return;
-    if (cardRoot.querySelector(`[${BTN_ATTR}]:not([${BTN_ATTR}="modal"])`)) {
-      return;
-    }
 
     const info = resolveCardInfoFromRoot(cardRoot);
     if (!info.url) return;
+
+    // One board button per card URL
+    if (
+      document.querySelector(
+        `[${BTN_ATTR}="1"][data-kimai-card-url="${CSS.escape(info.url)}"]`
+      )
+    ) {
+      return;
+    }
 
     const mount = findAvatarMount(cardRoot);
     if (!mount) return;
@@ -190,12 +211,10 @@
       slot = document.createElement("span");
       slot.setAttribute(SLOT_ATTR, "1");
       slot.className = "kimai-avatar-slot";
-      if (mount.before && mount.before.parentElement === mount.host) {
-        mount.host.insertBefore(slot, mount.before);
-      } else {
-        mount.host.prepend(slot);
-      }
+      mount.host.insertBefore(slot, mount.before);
     }
+
+    if (slot.querySelector(`[${BTN_ATTR}]`)) return;
 
     const btn = document.createElement("button");
     btn.type = "button";
@@ -216,6 +235,7 @@
         openPanel({
           title: fresh.title,
           url: fresh.url || info.url,
+          labels: getTrelloLabelNames(cardRoot),
         });
       },
       true
@@ -229,7 +249,6 @@
       ensureCardButton(cardRoot);
     }
 
-    // Also next to modal title when a card is open
     injectModalTitleButton();
   }
 
@@ -269,6 +288,7 @@
         openPanel({
           title: getModalCardTitle(),
           url: getModalCardUrl(),
+          labels: getTrelloLabelNames(document),
         });
       },
       true
@@ -345,7 +365,69 @@
   }
 
   /**
-   * @param {{ title: string, url: string }} card
+   * @param {HTMLElement} container
+   * @param {string[]} allTags
+   * @param {string[]} selectedTags
+   */
+  function renderTagChecks(container, allTags, selectedTags) {
+    container.innerHTML = "";
+    if (!allTags.length) {
+      container.innerHTML =
+        '<p class="kimai-tags-empty">Aucun tag Kimai disponible.</p>';
+      return;
+    }
+
+    const selected = new Set(
+      selectedTags.map((t) => String(t).toLowerCase())
+    );
+
+    for (const tag of allTags) {
+      const id = `kimai-tag-${tag.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+      const label = document.createElement("label");
+      label.className = "kimai-tag-chip";
+      label.setAttribute("for", id);
+
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.id = id;
+      input.value = tag;
+      input.checked = selected.has(String(tag).toLowerCase());
+
+      label.appendChild(input);
+      label.appendChild(document.createTextNode(tag));
+      container.appendChild(label);
+    }
+  }
+
+  /**
+   * @param {HTMLElement} container
+   * @returns {string[]}
+   */
+  function getSelectedTags(container) {
+    return Array.from(
+      container.querySelectorAll('input[type="checkbox"]:checked')
+    ).map((el) => el.value);
+  }
+
+  /**
+   * Match Trello labels to Kimai tag names (case-insensitive).
+   * @param {string[]} kimaiTags
+   * @param {string[]} trelloLabels
+   */
+  function matchTagsFromLabels(kimaiTags, trelloLabels) {
+    const byLower = new Map(
+      kimaiTags.map((tag) => [String(tag).toLowerCase(), tag])
+    );
+    const matched = [];
+    for (const label of trelloLabels || []) {
+      const hit = byLower.get(String(label).toLowerCase());
+      if (hit && !matched.includes(hit)) matched.push(hit);
+    }
+    return matched;
+  }
+
+  /**
+   * @param {{ title: string, url: string, labels?: string[] }} card
    */
   async function openPanel(card) {
     closePanel();
@@ -353,6 +435,9 @@
     const title = card.title || "Trello card";
     const cardUrl = card.url || getModalCardUrl();
     const defaultDescription = buildDescription(title, cardUrl);
+    const trelloLabels = card.labels?.length
+      ? card.labels
+      : getTrelloLabelNames(document);
 
     const root = document.createElement("div");
     root.id = PANEL_ID;
@@ -368,6 +453,10 @@
         <div class="kimai-trello-field">
           <label for="kimai-activity">Activité</label>
           <select id="kimai-activity"></select>
+        </div>
+        <div class="kimai-trello-field">
+          <span class="kimai-field-label">Tags <em>(optionnel)</em></span>
+          <div id="kimai-tags" class="kimai-tags"></div>
         </div>
         <div class="kimai-trello-field">
           <label for="kimai-description">Description</label>
@@ -389,6 +478,7 @@
     const panel = root.querySelector(".kimai-trello-panel");
     const projectSelect = root.querySelector("#kimai-project");
     const activitySelect = root.querySelector("#kimai-activity");
+    const tagsEl = root.querySelector("#kimai-tags");
     const descriptionEl = root.querySelector("#kimai-description");
     const startBtn = root.querySelector('[data-action="start"]');
     const saveDescBtn = root.querySelector('[data-action="save-desc"]');
@@ -407,11 +497,13 @@
     let matchingActive = null;
 
     try {
-      const [projectsRes, activeRes, rememberedRes] = await Promise.all([
-        send("GET_PROJECTS"),
-        send("GET_ACTIVE"),
-        send("GET_REMEMBERED"),
-      ]);
+      const [projectsRes, activeRes, rememberedRes, tagsRes] =
+        await Promise.all([
+          send("GET_PROJECTS"),
+          send("GET_ACTIVE"),
+          send("GET_REMEMBERED"),
+          send("GET_TAGS"),
+        ]);
 
       if (!projectsRes?.ok) {
         throw new Error(projectsRes?.error || "Échec projets");
@@ -424,6 +516,7 @@
       const projects = projectsRes.data || [];
       const active = activeRes.data || [];
       const remembered = rememberedRes.data || {};
+      const kimaiTags = tagsRes?.ok ? tagsRes.data || [] : [];
       lastActive = active;
 
       projectSelect.innerHTML = `<option value="">Choisir un projet</option>`;
@@ -459,6 +552,14 @@
         activitySelect.innerHTML = `<option value="">Choisir un projet d'abord</option>`;
       }
 
+      const preselectedTags = matchingActive
+        ? Array.isArray(matchingActive.tags)
+          ? matchingActive.tags
+          : []
+        : matchTagsFromLabels(kimaiTags, trelloLabels);
+
+      renderTagChecks(tagsEl, kimaiTags, preselectedTags);
+
       if (matchingActive) {
         descriptionEl.value =
           matchingActive.description || defaultDescription;
@@ -469,7 +570,7 @@
         activitySelect.disabled = true;
         setPanelStatus(
           statusEl,
-          `Timer en cours (#${matchingActive.id}) — éditez la description puis arrêtez.`,
+          `Timer en cours (#${matchingActive.id}) — éditez description/tags puis arrêtez.`,
           "ok"
         );
       } else if (active.length > 0) {
@@ -478,7 +579,7 @@
         startBtn.hidden = false;
         setPanelStatus(
           statusEl,
-          `Un autre timer tourne (${active.length}). Vérifiez la description avant de démarrer.`,
+          `Un autre timer tourne (${active.length}). Vérifiez description/tags avant de démarrer.`,
           ""
         );
       } else {
@@ -487,7 +588,7 @@
         startBtn.hidden = false;
         setPanelStatus(
           statusEl,
-          "Modifiez la description si besoin, puis démarrez.",
+          "Tags optionnels (précochés si une étiquette Trello correspond).",
           ""
         );
       }
@@ -516,6 +617,7 @@
           setPanelStatus(statusEl, "La description ne peut pas être vide.", "err");
           return;
         }
+        const tags = getSelectedTags(tagsEl);
         saveDescBtn.disabled = true;
         stopBtn.disabled = true;
         setPanelStatus(statusEl, "Enregistrement…", "");
@@ -523,11 +625,13 @@
           const res = await send("UPDATE_TIMESHEET", {
             id: matchingActive.id,
             description: nextDescription,
+            tags,
           });
           if (!res?.ok) throw new Error(res?.error || "Échec enregistrement");
           matchingActive.description = nextDescription;
-          showToast("Description mise à jour", "ok");
-          setPanelStatus(statusEl, "Description enregistrée.", "ok");
+          matchingActive.tags = tags;
+          showToast("Timesheet mis à jour", "ok");
+          setPanelStatus(statusEl, "Description et tags enregistrés.", "ok");
           await refreshActive();
         } catch (error) {
           setPanelStatus(statusEl, error.message || String(error), "err");
@@ -542,6 +646,7 @@
         const projectId = Number(projectSelect.value);
         const activityId = Number(activitySelect.value);
         const description = descriptionEl.value.trim();
+        const tags = getSelectedTags(tagsEl);
         if (!projectId || !activityId) {
           setPanelStatus(
             statusEl,
@@ -564,6 +669,7 @@
             projectId,
             activityId,
             description,
+            tags,
             stopExisting: false,
           });
 
@@ -581,6 +687,7 @@
               projectId,
               activityId,
               description,
+              tags,
               stopExisting: true,
             });
             if (!res?.ok) throw new Error(res?.error || "Échec du démarrage");
@@ -614,12 +721,13 @@
         setPanelStatus(statusEl, "Arrêt…", "");
         try {
           const description = descriptionEl.value.trim();
+          const tags = getSelectedTags(tagsEl);
           const res = await send("STOP_TIMER", {
             id: matchingActive?.id,
-            // Only update description when stopping this card's own timer
             description: matchingActive
               ? description || undefined
               : undefined,
+            tags: matchingActive ? tags : undefined,
           });
           if (!res?.ok) throw new Error(res?.error || "Échec de l’arrêt");
           showToast("Timer Kimai arrêté", "ok");
@@ -631,6 +739,11 @@
           projectSelect.disabled = false;
           activitySelect.disabled = false;
           descriptionEl.value = defaultDescription;
+          renderTagChecks(
+            tagsEl,
+            kimaiTags,
+            matchTagsFromLabels(kimaiTags, trelloLabels)
+          );
           await refreshActive();
         } catch (error) {
           setPanelStatus(statusEl, error.message || String(error), "err");
@@ -651,6 +764,29 @@
       }
     }
   }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type !== "GET_PAGE_CARD_CONTEXT") return false;
+    const url = getModalCardUrl() || "";
+    let labels = getTrelloLabelNames(document);
+    let title = getModalCardTitle();
+
+    if (!url) {
+      // Board view: no single card — return empty
+      sendResponse({ ok: true, data: { title: "", url: "", labels: [] } });
+      return false;
+    }
+
+    // Prefer labels from the open card if possible
+    const openCard =
+      document.querySelector('[data-testid="card-back-labels"]') || document;
+    labels = getTrelloLabelNames(openCard);
+    sendResponse({
+      ok: true,
+      data: { title, url, labels },
+    });
+    return false;
+  });
 
   const observer = new MutationObserver(() => scheduleInject());
   observer.observe(document.documentElement, {
